@@ -4,3 +4,18 @@ dist/
 .env.local
 .env.*.local
 .DS_Store
+# Frontend dependencies
+node_modules/
+dist/
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Backend generated files
+backend/target/
+
+# IDE files
+.idea/
+.vscode/
