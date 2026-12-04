@@ -28,6 +28,8 @@ public class Scan {
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
     private ScanStatus status;
+    @Column(length = 64)
+    private String commitSha;
 
     @Column(nullable = false)
     private LocalDateTime createdAt;
@@ -94,5 +96,12 @@ public class Scan {
 
     public void setRepository(GitRepository repository) {
         this.repository = repository;
+    }
+    public String getCommitSha() {
+        return commitSha;
+    }
+
+    public void setCommitSha(String commitSha) {
+        this.commitSha = commitSha;
     }
 }
