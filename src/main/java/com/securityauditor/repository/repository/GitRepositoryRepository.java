@@ -1,5 +1,7 @@
+
 package com.securityauditor.repository.repository;
 
+import java.util.List;
 import java.util.Optional;
 
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -11,5 +13,8 @@ public interface GitRepositoryRepository
 
     Optional<GitRepository> findByIdAndUser_Email(
             Long id,
+            String email);
+
+    List<GitRepository> findAllByUser_EmailOrderByCreatedAtDesc(
             String email);
 }

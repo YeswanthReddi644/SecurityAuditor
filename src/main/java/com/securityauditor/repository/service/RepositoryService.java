@@ -1,6 +1,7 @@
 package com.securityauditor.repository.service;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 import org.springframework.stereotype.Service;
 
@@ -99,4 +100,18 @@ public class RepositoryService {
                     "^https://github\\.com/[^/]+/[^/]+(?:\\.git)?/?$"
                 );
     }
+
+public List<GitRepositoryResponse> getRepositories(String email) {
+    return gitRepositoryRepository
+            .findAllByUser_EmailOrderByCreatedAtDesc(email)
+            .stream()
+            .map(repository -> new GitRepositoryResponse(
+                    repository.getId(),
+                    repository.getName(),
+                    repository.getUrl(),
+                    repository.getOwner(),
+                    repository.getCreatedAt()))
+            .toList();
+}
+
 }
