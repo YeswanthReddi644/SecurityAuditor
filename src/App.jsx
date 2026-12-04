@@ -1,127 +1,1162 @@
-import React,{useEffect,useMemo,useState} from 'react';
-import {Routes,Route,Navigate,NavLink,useNavigate,useParams} from 'react-router-dom';
-import {ShieldCheck,LayoutDashboard,GitBranch,ScanSearch,History,Settings,Search,Bell,ChevronDown,Plus,ArrowUpRight,ArrowDownRight,Activity,ShieldAlert,CheckCircle2,Clock3,MoreHorizontal,ExternalLink,Play,Filter,Download,Eye,Code2,LockKeyhole,LogOut,Menu,X,Command,GitCommitHorizontal,FileCode2,AlertTriangle,Check,ArrowRight,RefreshCw} from 'lucide-react';
-import {api,authStorage} from './services/api';
-const nav=[{to:'/',label:'Overview',icon:LayoutDashboard},{to:'/repositories',label:'Repositories',icon:GitBranch},{to:'/new-scan',label:'New scan',icon:ScanSearch},{to:'/history',label:'Scan history',icon:History}];
-function Badge({children,type='neutral'}){return <span className={`badge ${type.toLowerCase()}`}>{children}</span>}
-function severityType(s){return ({Critical:'critical',High:'high',Medium:'medium',Low:'low'})[s]||'neutral'}
-function normalizeStatus(s){const v=String(s||'').toUpperCase();return v==='COMPLETED'?'Completed':v==='RUNNING'?'Running':v==='FAILED'?'Failed':v==='QUEUED'?'Queued':'Not scanned'}
-function formatDuration(start,end){const ms=Math.max(0,new Date(end)-new Date(start));const sec=Math.floor(ms/1000);return sec<60?`${sec}s`:`${Math.floor(sec/60)}m ${sec%60}s`}
-function mapFinding(f){const severity=String(f.severity||'INFO').toUpperCase();const normalized=severity==='ERROR'||severity==='CRITICAL'?'Critical':severity==='WARNING'||severity==='HIGH'?'High':severity==='MEDIUM'?'Medium':'Low';return {id:f.id, severity:normalized,title:f.message||f.ruleId||'Security finding',rule:f.ruleId||'Semgrep rule',file:f.filePath||'Unknown file',line:f.startLine||0,cwe:f.cwe||'—',description:f.message||'Semgrep detected a potential security issue.',explanation:f.aiExplanation||'AI explanation is not available for this finding yet.',impact:f.category||'Review the finding in context to determine its impact.',fix:'Review the Semgrep rule guidance and remediate the affected code. Re-run the scan to validate the fix.'}}
-function Status({status}){return <Badge type={status==='Completed'?'success':status==='Running'?'info':status==='Failed'?'danger':'neutral'}>{status==='Running'&&<span className="pulse-dot"/>}{status}</Badge>}
-function App(){const [repos,setRepos]=useState([]);const [scanList,setScanList]=useState([]);const [showAdd,setShowAdd]=useState(false);const [repoUrl,setRepoUrl]=useState('');const [mobileOpen,setMobileOpen]=useState(false);const [toast,setToast]=useState('');const [busy,setBusy]=useState(false);const [authenticated,setAuthenticated]=useState(Boolean(authStorage.getToken()));const navigate=useNavigate();
- const notify=(msg)=>{setToast(msg);setTimeout(()=>setToast(''),3200)};
- const loadWorkspace=async()=>{if(!authStorage.getToken()){setRepos([]);setScanList([]);return}try{const rawRepos=await api.getRepositories();const mapped=(Array.isArray(rawRepos)?rawRepos:[]).map(r=>({id:r.id,name:r.name,owner:r.owner,url:r.url,branch:'main',language:'Unknown',status:'Not scanned',lastScan:'Never',scans:0}));setRepos(mapped);const histories=await Promise.all(mapped.map(r=>api.getScanHistory(r.id).catch(()=>[])));const all=histories.flat().map(s=>({id:s.id,repo:s.repositoryName||mapped.find(r=>r.id===s.repositoryId)?.name||'Repository',repositoryId:s.repositoryId,branch:'main',date:s.createdAt?new Date(s.createdAt).toLocaleString():'—',status:normalizeStatus(s.status),findings:0,duration:s.completedAt&&s.startedAt?formatDuration(s.startedAt,s.completedAt):'—'}));const withCounts=await Promise.all(all.map(async scan=>{if(scan.status!=='Completed')return scan;try{const rows=await api.getFindings(scan.id);const severityCounts={Critical:0,High:0,Medium:0,Low:0};rows.forEach(f=>{const severity=String(f.severity||'').toUpperCase();if(severity==='ERROR'||severity==='CRITICAL')severityCounts.Critical++;else if(severity==='WARNING'||severity==='HIGH')severityCounts.High++;else if(severity==='MEDIUM')severityCounts.Medium++;else severityCounts.Low++});return {...scan,findings:rows.length,severityCounts}}catch{return scan}}));const sorted=withCounts.sort((a,b)=>Number(b.id)-Number(a.id));setScanList(sorted);setRepos(mapped.map(r=>{const recent=sorted.find(scan=>scan.repositoryId===r.id);return {...r,status:recent?.status||'Not scanned',lastScan:recent?.date||'Never',scans:sorted.filter(scan=>scan.repositoryId===r.id).length}}))}catch(e){notify(e.message)}};
- useEffect(()=>{loadWorkspace()},[]);
- const addRepo=async()=>{if(!repoUrl.trim()){notify('Enter a GitHub repository URL.');return}setBusy(true);try{await api.addRepository({url:repoUrl.trim()});setRepoUrl('');setShowAdd(false);notify('Repository added successfully.');await loadWorkspace()}catch(e){notify(e.message)}finally{setBusy(false)}};
- const startScan=async(repo)=>{if(!repo){notify('Select a repository first.');return}setBusy(true);try{const s=await api.startScan({repositoryId:Number(repo.id)});const item={id:s.id,repo:s.repositoryName||repo.name,repositoryId:s.repositoryId||repo.id,branch:'main',date:s.createdAt?new Date(s.createdAt).toLocaleString():'Just now',status:normalizeStatus(s.status),findings:0,duration:'In progress'};setScanList(x=>[item,...x.filter(scan=>scan.id!==item.id)]);navigate(`/scan/${s.id}`);notify('Security scan started.')}catch(e){notify(e.message)}finally{setBusy(false)}};
- const signOut=()=>{authStorage.clear();setAuthenticated(false);setRepos([]);setScanList([]);navigate('/login');notify('Signed out successfully.')};
- const handleAuthSuccess=async()=>{setAuthenticated(true);await loadWorkspace();navigate('/');};
- return <div className="app-shell"><aside className={`sidebar ${mobileOpen?'open':''}`}><div className="brand"><div className="brand-mark"><ShieldCheck size={22}/></div><div><strong>SecureScan<span> AI</span></strong><small>SECURITY PLATFORM</small></div><button className="mobile-close icon-btn" onClick={()=>setMobileOpen(false)}><X size={18}/></button></div><div className="workspace"><div className="workspace-avatar">S</div><div className="workspace-label"><strong>Workspace</strong><span>Personal workspace</span></div><ChevronDown size={15}/></div><div className="nav-caption">PLATFORM</div><nav>{nav.map(item=><NavLink key={item.to} to={item.to} end={item.to==='/'} onClick={()=>setMobileOpen(false)} className={({isActive})=>`nav-link ${isActive?'active':''}`}><item.icon size={18}/><span>{item.label}</span>{item.label==='New scan'&&<span className="nav-hotkey">⌘ K</span>}</NavLink>)}</nav><div className="nav-caption tools-caption">PREFERENCES</div><NavLink to="/settings" className={({isActive})=>`nav-link ${isActive?'active':''}`}><Settings size={18}/><span>Settings</span></NavLink><div className="sidebar-bottom"><div className="upgrade-card"><div className="upgrade-icon"><LockKeyhole size={16}/></div><strong>Security at a glance</strong><p>Your code. Your control. Stay ahead of vulnerabilities.</p><div className="upgrade-link" onClick={()=>notify('SecureScan AI workspace')}>Explore platform <ArrowUpRight size={14}/></div></div><div className="profile"><div className="profile-avatar">YR</div><div className="profile-info"><strong>Yeswanth Reddy</strong><span>{authenticated?'Connected account':'Signed out'}</span></div><button className="icon-btn" onClick={signOut} title="Sign out"><LogOut size={16}/></button></div></div></aside>
- <main className="main-area"><header className="topbar"><button className="mobile-menu icon-btn" onClick={()=>setMobileOpen(true)}><Menu size={19}/></button><div className="breadcrumbs"><span>Workspace</span><span className="crumb-slash">/</span><strong>Security overview</strong></div><div className="topbar-actions"><div className="search-box"><Search size={16}/><span>Search anything...</span><kbd>⌘ K</kbd></div><button className="icon-btn notification" onClick={()=>notify('You are all caught up.')}><Bell size={18}/><i/></button><div className="top-avatar">YR</div></div></header><Routes><Route path="/" element={authenticated?<Dashboard repos={repos} scans={scanList} onStart={startScan} navigate={navigate}/>:<Navigate to="/login" replace/>}/><Route path="/repositories" element={authenticated?<Repositories repos={repos} onAdd={()=>setShowAdd(true)} onStart={startScan} notify={notify}/>:<Navigate to="/login" replace/>}/><Route path="/new-scan" element={authenticated?<NewScan repos={repos} onStart={startScan}/>:<Navigate to="/login" replace/>}/><Route path="/history" element={authenticated?<HistoryPage scans={scanList} navigate={navigate}/>:<Navigate to="/login" replace/>}/><Route path="/scan/:id" element={authenticated?<ScanResults scans={scanList} notify={notify}/>:<Navigate to="/login" replace/>}/><Route path="/settings" element={authenticated?<SettingsPage notify={notify}/>:<Navigate to="/login" replace/>}/><Route path="/login" element={<AuthPage onSuccess={handleAuthSuccess}/>}/><Route path="/signup" element={<AuthPage signup onSuccess={()=>navigate('/login')}/>}/><Route path="*" element={<Navigate to="/" replace/>}/></Routes><footer className="footer"><span>© 2026 SecureScan AI</span><span><span className="green-dot"/> All systems operational <span className="footer-divider">·</span> Frontend demo</span></footer></main>{showAdd&&<Modal title="Add a repository" onClose={()=>setShowAdd(false)}><p className="modal-desc">Connect a GitHub repository to your SecureScan workspace.</p><label className="field-label">GitHub repository URL</label><input className="text-input" placeholder="https://github.com/owner/repository" value={repoUrl} onChange={e=>setRepoUrl(e.target.value)}/><div className="modal-actions"><button className="btn secondary" onClick={()=>setShowAdd(false)}>Cancel</button><button className="btn primary" disabled={busy} onClick={addRepo}><Plus size={15}/> {busy?'Adding…':'Add repository'}</button></div></Modal>}{toast&&<div className="toast"><CheckCircle2 size={17}/>{toast}</div>}</div>
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { NavLink, Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom';
+import {
+  Activity, AlertCircle, ArrowRight, Bell, CheckCircle2, ChevronDown,
+  Code2, Download, GitBranch, History, LayoutDashboard, LockKeyhole,
+  LogOut, Menu, Plus, RefreshCw, ScanSearch, Search, Settings,
+  ShieldAlert, ShieldCheck, Trash2, X
+} from 'lucide-react';
+import { api, authStore, normalizeStatus } from './services/api';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import rehypeSanitize from 'rehype-sanitize';
+import rehypeHighlight from 'rehype-highlight';
+
+const nav = [
+  { to: '/', label: 'Overview', icon: LayoutDashboard },
+  { to: '/repositories', label: 'Repositories', icon: GitBranch },
+  { to: '/new-scan', label: 'New scan', icon: ScanSearch },
+  { to: '/history', label: 'Scan history', icon: History },
+  { to: '/settings', label: 'Settings', icon: Settings }
+];
+
+const statusLabel = s => normalizeStatus(s);
+const dateLabel = d => d ? new Date(d).toLocaleString() : '—';
+const repoName = r => r?.name || r?.repositoryName || 'Repository';
+const scanRepo = s => s?.repositoryName || s?.repository?.name || s?.repo || 'Repository';
+const countFindings = s => Number(s?.findingCount ?? s?.findingsCount ?? s?.findings?.length ?? 0);
+
+function Badge({ children, type = 'neutral' }) {
+  return <span className={`badge ${String(type).toLowerCase()}`}>{children}</span>;
 }
-function PageHeading({eyebrow,title,description,actions}){return <div className="page-heading"><div><div className="eyebrow">{eyebrow}</div><h1>{title}</h1><p>{description}</p></div>{actions&&<div className="heading-actions">{actions}</div>}</div>}
-function Dashboard({repos,scans,onStart,navigate}){const completed=scans.filter(s=>s.status==='Completed').length;const totalFindings=scans.reduce((sum,s)=>sum+(s.findings||0),0);const severityTotals={Critical:0,High:0,Medium:0,Low:0};scans.forEach(s=>Object.keys(severityTotals).forEach(k=>severityTotals[k]+=(s.severityCounts?.[k]||0)));return <div className="page-content"><PageHeading eyebrow="MONITORING CENTER" title="Security overview" description="Your code security posture, at a glance." actions={<><button className="btn secondary" onClick={()=>navigate('/repositories')}><GitBranch size={15}/> Repositories</button><button className="btn primary" onClick={()=>navigate('/new-scan')}><ScanSearch size={15}/> New scan</button></>}/><div className="welcome-banner"><div className="welcome-content"><div className="banner-pill"><span className="banner-spark">✦</span> AI-POWERED CODE SECURITY</div><h2>Build securely.<br/><span>Ship confidently.</span></h2><p>Identify vulnerabilities early and turn security findings into actionable fixes.</p><button className="banner-btn" onClick={()=>navigate('/new-scan')}>Run a security scan <ArrowRight size={15}/></button></div><div className="banner-art"><div className="orbit orbit-one"/><div className="orbit orbit-two"/><div className="shield-graphic"><ShieldCheck size={76} strokeWidth={1.3}/></div><div className="floating-chip chip-one"><span className="chip-dot green"/> Code protected</div><div className="floating-chip chip-two"><Activity size={14}/> AI analysis active</div><div className="floating-chip chip-three"><Check size={13}/> Secure</div></div></div><div className="section-title-row"><div><h2>Workspace metrics</h2><p>Activity and findings across your repositories</p></div><span className="period-label"><Activity size={14}/> All time</span></div><div className="metric-grid"><Metric icon={GitBranch} label="Repositories" value={repos.length} change="Connected to workspace" color="blue"/><Metric icon={ScanSearch} label="Total scans" value={scans.length} change={`${completed} completed`} color="purple"/><Metric icon={ShieldAlert} label="Vulnerabilities" value={totalFindings} change="Across completed scans" color="orange"/><Metric icon={CheckCircle2} label="Completed scans" value={completed} change="Successfully processed" color="green"/></div><div className="dashboard-grid"><section className="panel"><div className="panel-header"><div><h3>Recent scans</h3><p>Latest repository security activity</p></div><button className="text-action" onClick={()=>navigate('/history')}>View history <ArrowRight size={14}/></button></div><div className="table-wrap"><table><thead><tr><th>REPOSITORY</th><th>STATUS</th><th>FINDINGS</th><th>DATE</th><th></th></tr></thead><tbody>{scans.slice(0,4).map(s=><tr key={s.id}><td><div className="repo-cell"><div className="repo-icon"><Code2 size={15}/></div><div><strong>{s.repo}</strong><small><GitCommitHorizontal size={11}/> {s.branch}</small></div></div></td><td><Status status={s.status}/></td><td><span className="finding-count">{s.findings}</span></td><td className="muted-cell">{s.date}</td><td><button className="icon-btn" onClick={()=>navigate(`/scan/${s.id}`)}><ArrowUpRight size={15}/></button></td></tr>)}</tbody></table></div></section><section className="panel severity-panel"><div className="panel-header"><div><h3>Findings by severity</h3><p>Current vulnerability distribution</p></div><button className="icon-btn"><MoreHorizontal size={17}/></button></div><div className="severity-total"><strong>{totalFindings}</strong><span>total findings</span></div><div className="severity-bars">{[['Critical',severityTotals.Critical,'critical'],['High',severityTotals.High,'high'],['Medium',severityTotals.Medium,'medium'],['Low',severityTotals.Low,'low']].map(([name,val,type])=><div className="severity-row" key={name}><div className="severity-label"><span><i className={`severity-dot ${type}`}/>{name}</span><strong>{val}</strong></div><div className="bar-track"><div className={`bar-fill ${type}`} style={{width:`${totalFindings?val/totalFindings*100:0}%`}}/></div></div>)}</div><div className="severity-foot"><span><i className="green-dot"/> Live results from completed scans</span><span className="trend-up">{totalFindings} total</span></div></section></div><div className="section-title-row repositories-heading"><div><h2>Your repositories</h2><p>Connected projects in your workspace</p></div><button className="text-action" onClick={()=>navigate('/repositories')}>Manage repositories <ArrowRight size={14}/></button></div><div className="repo-grid">{repos.slice(0,3).map(r=><RepositoryCard key={r.id} repo={r} onStart={onStart}/>)}</div></div>}
-function Metric({icon:Icon,label,value,change,color}){return <div className="metric-card"><div className={`metric-icon ${color}`}><Icon size={18}/></div><div className="metric-label">{label}</div><div className="metric-value">{value}</div><div className="metric-change"><span className="change-dot"/> {change}</div></div>}
-function RepositoryCard({repo,onStart}){return <div className="repo-card"><div className="repo-card-top"><div className="repo-icon large"><Code2 size={18}/></div><button className="icon-btn"><MoreHorizontal size={16}/></button></div><h3>{repo.name}</h3><p className="repo-owner"><span><GitBranch size={12}/>{repo.owner}</span><Badge>{repo.language}</Badge></p><div className="repo-card-divider"/><div className="repo-card-bottom"><div><small>Last scan</small><strong>{repo.lastScan}</strong></div><Status status={repo.status}/></div><button className="repo-scan-btn" onClick={()=>onStart(repo)}><ScanSearch size={14}/> Scan repository <ArrowUpRight size={14}/></button></div>}
-function Repositories({repos,onAdd,onStart,notify}){const [query,setQuery]=useState('');const filtered=repos.filter(r=>r.name.toLowerCase().includes(query.toLowerCase())||r.owner.toLowerCase().includes(query.toLowerCase()));return <div className="page-content"><PageHeading eyebrow="YOUR CODEBASE" title="Repositories" description="Manage the codebases connected to your security workspace." actions={<button className="btn primary" onClick={onAdd}><Plus size={15}/> Add repository</button>}/><div className="toolbar"><div className="search-box search-field"><Search size={15}/><input placeholder="Search repositories..." value={query} onChange={e=>setQuery(e.target.value)}/></div><button className="btn secondary" onClick={()=>notify('Filters are available in the full backend integration.')}><Filter size={15}/> Filters</button></div><div className="repo-grid repo-grid-full">{filtered.map(r=><RepositoryCard key={r.id} repo={r} onStart={onStart}/>)}</div>{filtered.length===0&&<Empty icon={GitBranch} title="No repositories found" description="Try a different search or add a repository."/>}</div>}
-function NewScan({repos,onStart}){const [repo,setRepo]=useState(repos[0]?.id||'');useEffect(()=>{if(!repo&&repos.length)setRepo(String(repos[0].id))},[repos,repo]);const selected=repos.find(r=>r.id===Number(repo));return <div className="page-content"><PageHeading eyebrow="SECURITY ANALYSIS" title="Start a new scan" description="Choose a repository and branch to start analyzing your code."/><div className="scan-setup panel"><div className="setup-step"><div className="step-number">01</div><div><h3>Select repository</h3><p>Choose which codebase you want to scan.</p></div></div><label className="field-label">Repository</label><select className="text-input" value={repo} onChange={e=>setRepo(e.target.value)}>{repos.map(r=><option value={r.id} key={r.id}>{r.owner}/{r.name}</option>)}</select><div className="setup-step branch-step"><div className="step-number">02</div><div><h3>Configure scan</h3><p>Review the scan target before starting.</p></div></div><div className="scan-config"><div className="config-row"><div className="config-icon"><GitBranch size={16}/></div><div><small>Branch</small><strong>{selected?.branch||'main'}</strong></div><Badge>Default</Badge></div><div className="config-row"><div className="config-icon purple"><ShieldCheck size={16}/></div><div><small>Scan type</small><strong>Full security analysis</strong></div><Badge type="info">Semgrep + AI</Badge></div><div className="config-row"><div className="config-icon green"><Activity size={16}/></div><div><small>Analysis mode</small><strong>Static application security testing</strong></div><Badge>Enabled</Badge></div></div><div className="scan-note"><ShieldCheck size={17}/><span><strong>Safe to scan.</strong> Your repository will be scanned by the connected Semgrep workflow.</span></div><button className="btn primary start-scan" disabled={!selected} onClick={()=>onStart(selected)}><Play size={15} fill="currentColor"/> Start security scan <ArrowRight size={15}/></button></div><div className="scan-benefits"><div><CheckCircle2 size={17}/><span>Detect vulnerabilities</span></div><div><CheckCircle2 size={17}/><span>AI-powered explanations</span></div><div><CheckCircle2 size={17}/><span>Actionable remediation</span></div></div></div>}
-function HistoryPage({scans,navigate}){const [filter,setFilter]=useState('All scans');const list=filter==='All scans'?scans:scans.filter(s=>s.status===filter);return <div className="page-content"><PageHeading eyebrow="AUDIT TRAIL" title="Scan history" description="Review previous scans and revisit security findings." actions={<button className="btn secondary" onClick={()=>navigate('/new-scan')}><ScanSearch size={15}/> New scan</button>}/><div className="toolbar"><div className="filter-tabs">{['All scans','Completed','Running','Failed'].map(f=><button key={f} className={filter===f?'selected':''} onClick={()=>setFilter(f)}>{f}</button>)}</div><button className="btn secondary" onClick={()=>window.print()}><Download size={15}/> Export</button></div><div className="panel history-panel"><table><thead><tr><th>SCAN</th><th>REPOSITORY</th><th>STATUS</th><th>FINDINGS</th><th>DATE</th><th>DURATION</th><th></th></tr></thead><tbody>{list.map(s=><tr key={s.id}><td><strong className="scan-id">#{s.id}</strong></td><td><div className="repo-cell"><div className="repo-icon"><Code2 size={14}/></div><div><strong>{s.repo}</strong><small><GitBranch size={11}/>{s.branch}</small></div></div></td><td><Status status={s.status}/></td><td><span className="finding-count">{s.findings}</span></td><td className="muted-cell">{s.date}</td><td className="muted-cell">{s.duration}</td><td><button className="icon-btn" onClick={()=>navigate(`/scan/${s.id}`)}><ArrowUpRight size={15}/></button></td></tr>)}</tbody></table>{list.length===0&&<Empty icon={History} title="No scans here" description="There are no scans matching this status."/>}</div></div>}
-function ScanResults({scans,notify}){
- const {id}=useParams();
- const scan=scans.find(s=>s.id===Number(id));
- const [scanData,setScanData]=useState(scan||null);
- const [realFindings,setRealFindings]=useState([]);
- const [active,setActive]=useState(null);
- const [search,setSearch]=useState('');
- const [severity,setSeverity]=useState('All severities');
- const [loading,setLoading]=useState(true);
- const [error,setError]=useState('');
- useEffect(()=>{
-  let cancelled=false;
-  let timer;
-  const refresh=async()=>{
-   try{
-    const status=await api.getScan(id);
-    if(cancelled)return;
-    const mapped={id:status.id,repo:status.repositoryName||scan?.repo||'Repository',repositoryId:status.repositoryId,branch:'main',date:status.createdAt?new Date(status.createdAt).toLocaleString():'—',status:normalizeStatus(status.status),findings:0,duration:status.completedAt&&status.startedAt?formatDuration(status.startedAt,status.completedAt):'In progress'};
-    setScanData(mapped);
-    if(mapped.status==='Completed'){
-     const data=await api.getFindings(id);
-     if(!cancelled){
-      const findingsMapped=(Array.isArray(data)?data:[]).map(mapFinding);
-      setRealFindings(findingsMapped);
-      setScanData(x=>({...x,...mapped,findings:findingsMapped.length}));
+
+function Status({ status }) {
+  const s = statusLabel(status);
+  return (
+    <Badge type={
+      s === 'Completed' ? 'success' :
+      s === 'Running' ? 'info' :
+      s === 'Failed' ? 'danger' : 'neutral'
+    }>
+      {s}
+    </Badge>
+  );
+}
+
+function PageHeading({ eyebrow, title, description, actions }) {
+  return (
+    <div className="page-heading">
+      <div>
+        <div className="eyebrow">{eyebrow}</div>
+        <h1>{title}</h1>
+        <p>{description}</p>
+      </div>
+      {actions && <div className="heading-actions">{actions}</div>}
+    </div>
+  );
+}
+
+function Empty({ icon: Icon = AlertCircle, title, description, action }) {
+  return (
+    <div className="empty-state">
+      <div className="empty-icon"><Icon size={22} /></div>
+      <h3>{title}</h3>
+      <p>{description}</p>
+      {action}
+    </div>
+  );
+}
+
+function Modal({ title, onClose, children }) {
+  return (
+    <div className="modal-overlay" onMouseDown={e => e.target === e.currentTarget && onClose()}>
+      <div className="modal">
+        <div className="modal-header">
+          <h3>{title}</h3>
+          <button className="icon-btn" onClick={onClose} aria-label="Close">
+            <X size={17} />
+          </button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function App() {
+  const navigate = useNavigate();
+  const [token, setToken] = useState(authStore.getToken());
+  const [user, setUser] = useState(() => JSON.parse(localStorage.getItem('securescan_user') || 'null'));
+  const [repos, setRepos] = useState([]);
+  const [scans, setScans] = useState([]);
+  const [showAdd, setShowAdd] = useState(false);
+  const [repoUrl, setRepoUrl] = useState('');
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [toast, setToast] = useState('');
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [notifications, setNotifications] = useState([]);
+
+  const notify = useCallback((message, type = 'success') => {
+    setToast(message);
+    setNotifications(n => [
+      { id: Date.now(), message, type, at: new Date().toISOString() },
+      ...n
+    ].slice(0, 30));
+    window.setTimeout(() => setToast(''), 3500);
+  }, []);
+
+  const loadRepositories = useCallback(async () => {
+    if (!authStore.getToken()) return;
+    setLoading(true);
+    setError('');
+    try {
+      const data = await api.getRepositories();
+      setRepos(Array.isArray(data) ? data : (data?.content || data?.repositories || []));
+    } catch (e) {
+      setError(e.message);
+      setRepos([]);
+    } finally {
       setLoading(false);
-     }
-    }else if(mapped.status==='Failed'){
-     setLoading(false);
-     setError('The scan failed. Check your GitHub Actions workflow and backend logs.');
-    }else{
-     setLoading(false);
-     timer=setTimeout(refresh,5000);
     }
-   }catch(e){if(!cancelled){setLoading(false);setError(e.message)}}
+  }, []);
+
+  const loadHistory = useCallback(async list => {
+    const source = list || repos;
+    if (!source.length) return;
+
+    try {
+      const results = await Promise.allSettled(
+        source.map(r => api.getScanHistory(r.id))
+      );
+
+      const merged = [];
+      results.forEach((res, i) => {
+        if (res.status === 'fulfilled' && Array.isArray(res.value)) {
+          merged.push(...res.value);
+        } else if (res.status === 'fulfilled' && Array.isArray(res.value?.content)) {
+          merged.push(...res.value.content);
+        }
+      });
+
+      merged.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+      setScans(merged);
+    } catch (e) {
+      setError(e.message);
+    }
+  }, [repos]);
+
+  useEffect(() => {
+    if (token) {
+      loadRepositories();
+    } else {
+      setRepos([]);
+      setScans([]);
+    }
+  }, [token, loadRepositories]);
+
+  useEffect(() => {
+    if (repos.length) loadHistory(repos);
+  }, [repos, loadHistory]);
+
+  useEffect(() => {
+    if (!token) return;
+
+    const active = scans.filter(s =>
+      ['Running', 'Pending'].includes(statusLabel(s.status))
+    );
+
+    if (!active.length) return;
+
+    const timer = setInterval(async () => {
+      for (const s of active) {
+        try {
+          const fresh = await api.getScan(s.id);
+
+          setScans(old => old.map(x => x.id === fresh.id ? fresh : x));
+
+          if (statusLabel(fresh.status) === 'Completed') {
+            notify(`Scan #${fresh.id} completed.`);
+          }
+        } catch {
+          // Temporary network errors are ignored; next poll will retry.
+        }
+      }
+    }, 10000);
+
+    return () => clearInterval(timer);
+  }, [token, scans, notify]);
+
+  const logout = () => {
+    authStore.clear();
+    localStorage.removeItem('securescan_user');
+    setToken(null);
+    setUser(null);
+    notify('You have signed out.');
+    navigate('/login');
   };
-  refresh();
-  return()=>{cancelled=true;clearTimeout(timer)};
- },[id]);
- const filtered=realFindings.filter(f=>(f.title.toLowerCase().includes(search.toLowerCase())||f.file.toLowerCase().includes(search.toLowerCase()))&&(severity==='All severities'||f.severity===severity));
- return <div className="page-content">
-  <div className="back-link" onClick={()=>navigateBack()}>← Back to scans</div>
-  <PageHeading eyebrow={`SCAN #${scanData?.id||id}`} title="Scan results" description={`${scanData?.repo||'Repository'} · ${scanData?.branch||'main'} · ${scanData?.date||'Loading scan…'}`} actions={<><Status status={scanData?.status||'Queued'}/><button className="btn secondary" onClick={()=>window.print()}><Download size={15}/> Export report</button></>}/>
-  {scanData?.status==='Running'&&<div className="running-banner"><div className="scan-spinner"><RefreshCw size={17}/></div><div><strong>Scan is in progress</strong><p>SecureScan is checking the GitHub Actions workflow and will load findings when it completes.</p></div></div>}
-  <div className="metric-grid result-metrics">
-   <Metric icon={ShieldAlert} label="Total findings" value={scanData?.status==='Running'?'—':realFindings.length} change="Across all severities" color="orange"/>
-   <Metric icon={AlertTriangle} label="Critical & high" value={scanData?.status==='Running'?'—':realFindings.filter(f=>['Critical','High'].includes(f.severity)).length} change="Needs attention" color="red"/>
-   <Metric icon={Clock3} label="Scan duration" value={scanData?.duration||'—'} change="Static analysis" color="blue"/>
-   <Metric icon={CheckCircle2} label="Scan status" value={scanData?.status||'Loading'} change="Live scan status" color="green"/>
-  </div>
-  <div className="panel findings-panel">
-   <div className="panel-header"><div><h3>Vulnerability findings</h3><p>Review, prioritize, and remediate detected issues.</p></div><Badge type="danger">{filtered.length} findings</Badge></div>
-   <div className="toolbar findings-toolbar"><div className="search-box search-field"><Search size={15}/><input placeholder="Search findings or file paths..." value={search} onChange={e=>setSearch(e.target.value)}/></div><select className="select-small" value={severity} onChange={e=>setSeverity(e.target.value)}>{['All severities','Critical','High','Medium','Low'].map(s=><option key={s}>{s}</option>)}</select></div>
-   <div className="findings-list">
-    {filtered.map(f=><div className={`finding-item ${active===f.id?'expanded':''}`} key={f.id}>
-     <button className="finding-main" onClick={()=>setActive(active===f.id?null:f.id)}>
-      <div className={`severity-icon ${severityType(f.severity)}`}><AlertTriangle size={16}/></div>
-      <div className="finding-content"><div className="finding-title-row"><strong>{f.title}</strong><Badge type={severityType(f.severity)}>{f.severity}</Badge></div><div className="finding-meta"><code>{f.rule}</code><span>·</span><span><FileCode2 size={12}/>{f.file}:{f.line}</span><span>·</span><span>{f.cwe}</span></div></div>
-      <ChevronDown size={16} className={`expand-chevron ${active===f.id?'rotated':''}`}/>
-     </button>
-     {active===f.id&&<div className="finding-details"><div className="detail-block"><h4><AlertTriangle size={14}/> Finding description</h4><p>{f.description}</p></div><div className="detail-block ai-block"><h4><span className="ai-spark">✦</span> AI explanation</h4><p>{f.explanation}</p></div><div className="detail-block"><h4><Activity size={14}/> Potential impact</h4><p>{f.impact}</p></div><div className="detail-block fix-block"><h4><CheckCircle2 size={14}/> Recommended remediation</h4><p>{f.fix}</p></div><div className="code-location"><Code2 size={14}/><span>{f.file}</span><strong>Line {f.line}</strong></div></div>}
-    </div>)}
-   </div>
-   {error&&<div className="scan-note"><AlertTriangle size={16}/><span>{error}</span></div>}
-   {loading&&<div className="scan-note"><RefreshCw size={16}/><span>Loading scan status and findings from backend…</span></div>}
-   {!loading&&!error&&filtered.length===0&&<Empty icon={Search} title="No findings returned" description="The completed scan did not return findings, or there are no results matching your filters."/>}
-  </div>
- </div>
-}
-function navigateBack(){window.history.back()}
 
-function SettingsPage({notify}){
- return <div className="page-content">
-  <PageHeading eyebrow="WORKSPACE" title="Settings" description="Manage your workspace preferences."/>
-  <div className="settings-grid">
-   <div className="panel settings-nav">
-    <button className="selected"><Settings size={16}/> General</button>
-    <button onClick={()=>notify('Account settings are not available yet.')}><LockKeyhole size={16}/> Account & security</button>
-    <button onClick={()=>notify('Notification settings are not available yet.')}><Bell size={16}/> Notifications</button>
-   </div>
-   <div className="panel settings-content">
-    <h3>Workspace preferences</h3><p>Configure your SecureScan AI workspace.</p>
-    <div className="setting-row"><div><strong>Workspace name</strong><small>The name shown across your workspace.</small></div><input className="text-input setting-input" defaultValue="Personal workspace"/></div>
-   </div>
-   <div className="panel settings-content">
-    <h3>Integration status</h3><p>SecureScan AI is connected to your Spring Boot API.</p>
-    <div className="integration-row"><div className="repo-icon"><GitBranch size={16}/></div><div><strong>GitHub</strong><small>Repository connection uses the backend API</small></div><Badge>Connected</Badge></div>
-    <div className="integration-row"><div className="repo-icon purple"><ShieldCheck size={16}/></div><div><strong>Spring Boot API</strong><small>API configured at localhost:8080</small></div><Badge type="neutral">Connected</Badge></div>
-    <button className="btn secondary" onClick={()=>notify('Backend API is configured. Set VITE_API_BASE_URL to change the server address.')}>View integration instructions <ArrowUpRight size={14}/></button>
-   </div>
-  </div>
- </div>
+  const addRepository = async () => {
+    if (!/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+(?:\.git)?\/?$/.test(repoUrl.trim())) {
+      notify('Enter a valid public or accessible GitHub repository URL.', 'error');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      await api.addRepository({ url: repoUrl.trim() });
+      setRepoUrl('');
+      setShowAdd(false);
+      await loadRepositories();
+      notify('Repository added.');
+    } catch (e) {
+      notify(e.message, 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const startScan = async repo => {
+    try {
+      const scan = await api.startScan({ repositoryId: repo.id });
+      setScans(old => [scan, ...old.filter(x => x.id !== scan.id)]);
+      notify(`Scan #${scan.id} started.`);
+      navigate(`/scan/${scan.id}`);
+    } catch (e) {
+      notify(e.message, 'error');
+    }
+  };
+
+  const authDone = async profile => {
+    let current = profile;
+    try {
+      current = await api.getProfile();
+    } catch {
+      // Profile endpoint may need the manual backend addition.
+    }
+
+    setUser(current);
+    localStorage.setItem('securescan_user', JSON.stringify(current));
+    setToken(authStore.getToken());
+    navigate('/');
+  };
+
+  return (
+    <div className="app-shell">
+      {!token ? (
+        <Routes>
+          <Route path="/signup" element={<AuthPage signup onDone={authDone} notify={notify} />} />
+          <Route path="*" element={<AuthPage onDone={authDone} notify={notify} />} />
+        </Routes>
+      ) : (
+        <>
+          <aside className={`sidebar ${mobileOpen ? 'open' : ''}`}>
+            <div className="brand">
+              <div className="brand-mark"><ShieldCheck size={22} /></div>
+              <div>
+                <strong>SecureScan<span> AI</span></strong>
+                <small>SECURITY PLATFORM</small>
+              </div>
+              <button className="mobile-close icon-btn" onClick={() => setMobileOpen(false)}>
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="workspace">
+              <div className="workspace-avatar">
+                {(user?.name || 'S').slice(0, 1).toUpperCase()}
+              </div>
+              <div className="workspace-label">
+                <strong>{user?.name || 'Workspace'}</strong>
+                <span>{user?.email || 'Personal workspace'}</span>
+              </div>
+              <ChevronDown size={15} />
+            </div>
+
+            <div className="nav-caption">PLATFORM</div>
+            <nav>
+              {nav.slice(0, 4).map(item => (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  end={item.to === '/'}
+                  onClick={() => setMobileOpen(false)}
+                  className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+                >
+                  <item.icon size={18} />
+                  <span>{item.label}</span>
+                </NavLink>
+              ))}
+            </nav>
+
+            <div className="nav-caption tools-caption">PREFERENCES</div>
+            <NavLink
+              to="/settings"
+              onClick={() => setMobileOpen(false)}
+              className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+            >
+              <Settings size={18} />
+              <span>Settings</span>
+            </NavLink>
+
+            <div className="sidebar-bottom">
+              <div className="upgrade-card">
+                <div className="upgrade-icon"><LockKeyhole size={16} /></div>
+                <strong>Security at a glance</strong>
+                <p>Your code. Your control. Stay ahead of vulnerabilities.</p>
+                <div className="upgrade-link" onClick={() => navigate('/settings')}>
+                  Workspace settings <ArrowRight size={14} />
+                </div>
+              </div>
+
+              <div className="profile">
+                <div className="profile-avatar">
+                  {(user?.name || 'U').split(' ').map(x => x[0]).join('').slice(0, 2).toUpperCase()}
+                </div>
+                <div className="profile-info">
+                  <strong>{user?.name || 'Signed-in user'}</strong>
+                  <span>{user?.email || 'Account'}</span>
+                </div>
+                <button className="icon-btn" onClick={logout} title="Sign out">
+                  <LogOut size={16} />
+                </button>
+              </div>
+            </div>
+          </aside>
+
+          <main className="main-area">
+            <header className="topbar">
+              <button className="mobile-menu icon-btn" onClick={() => setMobileOpen(true)}>
+                <Menu size={19} />
+              </button>
+              <div className="breadcrumbs">
+                <span>Workspace</span>
+                <span className="crumb-slash">/</span>
+                <strong>Security overview</strong>
+              </div>
+              <div className="topbar-actions">
+                <button className="icon-btn notification" title="Notifications" onClick={() => navigate('/notifications')}>
+                  <Bell size={18} />
+                  {notifications.length > 0 && <i />}
+                </button>
+                <div className="top-avatar">{(user?.name || 'U').slice(0, 1).toUpperCase()}</div>
+              </div>
+            </header>
+
+            {error && (
+              <div className="toast error" role="alert">
+                <AlertCircle size={17} />
+                {error}
+                <button className="icon-btn" onClick={() => setError('')}>
+                  <X size={14} />
+                </button>
+              </div>
+            )}
+
+            <Routes>
+              <Route
+                path="/"
+                element={
+                  <Dashboard
+                    repos={repos}
+                    scans={scans}
+                    onStart={startScan}
+                    navigate={navigate}
+                    loading={loading}
+                    onRefresh={async () => {
+                      await loadRepositories();
+                      await loadHistory();
+                    }}
+                  />
+                }
+              />
+              <Route
+                path="/repositories"
+                element={<Repositories repos={repos} onAdd={() => setShowAdd(true)} onStart={startScan} loading={loading} />}
+              />
+              <Route path="/new-scan" element={<NewScan repos={repos} onStart={startScan} />} />
+              <Route path="/history" element={<HistoryPage scans={scans} navigate={navigate} />} />
+              <Route path="/scan/:id" element={<ScanResults notify={notify} />} />
+              <Route path="/settings" element={<SettingsPage user={user} setUser={setUser} notify={notify} logout={logout} />} />
+              <Route path="/notifications" element={<NotificationsPage items={notifications} clear={() => setNotifications([])} />} />
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+
+            <footer className="footer">
+              <span>© 2026 SecureScan AI</span>
+              <span><span className="green-dot" /> Backend: {api.baseUrl}</span>
+            </footer>
+          </main>
+
+          {showAdd && (
+            <Modal title="Add a repository" onClose={() => setShowAdd(false)}>
+              <p className="modal-desc">Connect a GitHub repository to your SecureScan workspace.</p>
+              <label className="field-label">GitHub repository URL</label>
+              <input
+                className="text-input"
+                placeholder="https://github.com/owner/repository"
+                value={repoUrl}
+                onChange={e => setRepoUrl(e.target.value)}
+              />
+              <div className="modal-actions">
+                <button className="btn secondary" onClick={() => setShowAdd(false)}>Cancel</button>
+                <button className="btn primary" disabled={loading} onClick={addRepository}>
+                  <Plus size={15} />{loading ? 'Adding…' : 'Add repository'}
+                </button>
+              </div>
+            </Modal>
+          )}
+
+          {toast && (
+            <div className={`toast ${toast.toLowerCase().includes('fail') ? 'error' : ''}`}>
+              <CheckCircle2 size={17} />{toast}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
 }
 
-function AuthPage({signup=false,onSuccess}){const [name,setName]=useState('');const [email,setEmail]=useState('');const [password,setPassword]=useState('');const [busy,setBusy]=useState(false);const [error,setError]=useState('');const submit=async(e)=>{e.preventDefault();setBusy(true);setError('');try{if(signup){await api.signup({name:name.trim(),email:email.trim(),password});setError('Account created. Please sign in.');}else{await api.login({email:email.trim(),password});onSuccess?.()}}catch(err){setError(err.message)}finally{setBusy(false)}};return <div className="auth-page"><form className="auth-card" onSubmit={submit}><div className="brand auth-brand"><div className="brand-mark"><ShieldCheck size={22}/></div><div><strong>SecureScan<span> AI</span></strong><small>SECURITY PLATFORM</small></div></div><h1>{signup?'Create your account':'Welcome back'}</h1><p>{signup?'Start securing your code with AI-powered analysis.':'Sign in to your security workspace.'}</p>{signup&&<><label className="field-label">Full name</label><input className="text-input" placeholder="Your name" autoComplete="name" value={name} onChange={e=>setName(e.target.value)} required/></>}<label className="field-label">Email address</label><input className="text-input" type="email" placeholder="you@company.com" autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)} required/><label className="field-label">Password</label><input className="text-input" type="password" placeholder="At least 8 characters" autoComplete={signup?'new-password':'current-password'} minLength={signup?8:1} value={password} onChange={e=>setPassword(e.target.value)} required/>{error&&<div className="auth-error">{error}</div>}<button className="btn primary auth-submit" type="submit" disabled={busy}>{busy?(signup?'Creating account…':'Signing in…'):(signup?'Create account':'Sign in')} <ArrowRight size={15}/></button><div className="auth-note">JWT authentication · Spring Boot API</div><div className="auth-switch">{signup?'Already have an account?':'New to SecureScan AI?'} <a href={signup?'/login':'/signup'}>{signup?'Sign in':'Create account'}</a></div></form></div>}
-function Empty({icon:Icon,title,description}){return <div className="empty-state"><div className="empty-icon"><Icon size={22}/></div><h3>{title}</h3><p>{description}</p></div>}
-function Modal({title,onClose,children}){return <div className="modal-overlay" onMouseDown={e=>e.target===e.currentTarget&&onClose()}><div className="modal"><div className="modal-header"><h3>{title}</h3><button className="icon-btn" onClick={onClose}><X size={17}/></button></div>{children}</div></div>}
+function Dashboard({ repos, scans, onStart, navigate, loading, onRefresh }) {
+  const completed = scans.filter(s => statusLabel(s.status) === 'Completed').length;
+  const running = scans.filter(s => ['Running', 'Pending'].includes(statusLabel(s.status))).length;
+  const [vulns, setVulns] = useState(0);
+
+  useEffect(() => {
+    let alive = true;
+    Promise.all(
+      scans
+        .filter(s => statusLabel(s.status) === 'Completed')
+        .map(s => api.getFindings(s.id).catch(() => []))
+    ).then(all => {
+      if (alive) setVulns(all.reduce((n, x) => n + (Array.isArray(x) ? x.length : 0), 0));
+    });
+
+    return () => { alive = false; };
+  }, [scans]);
+
+  return (
+    <div className="page-content">
+      <PageHeading
+        eyebrow="MONITORING CENTER"
+        title="Security overview"
+        description="Your code security posture, at a glance."
+        actions={
+          <>
+            <button className="btn secondary" onClick={onRefresh}><RefreshCw size={15} /> Refresh</button>
+            <button className="btn secondary" onClick={() => navigate('/repositories')}><GitBranch size={15} /> Repositories</button>
+            <button className="btn primary" onClick={() => navigate('/new-scan')}><ScanSearch size={15} /> New scan</button>
+          </>
+        }
+      />
+
+      <div className="welcome-banner">
+        <div className="welcome-content">
+          <div className="banner-pill">✦ AI-POWERED CODE SECURITY</div>
+          <h2>Build securely.<br /><span>Ship confidently.</span></h2>
+          <p>Identify vulnerabilities early and turn security findings into actionable fixes.</p>
+          <button className="banner-btn" onClick={() => navigate('/new-scan')}>
+            Run a security scan <ArrowRight size={15} />
+          </button>
+        </div>
+        <div className="banner-art">
+          <div className="orbit orbit-one" />
+          <div className="orbit orbit-two" />
+          <div className="shield-graphic"><ShieldCheck size={76} /></div>
+          <div className="floating-chip chip-one">Code protected</div>
+          <div className="floating-chip chip-two">AI analysis</div>
+        </div>
+      </div>
+
+      <div className="section-title-row">
+        <div><h2>Workspace metrics</h2><p>Live data retrieved from your backend</p></div>
+        <span className="period-label"><Activity size={14} /> All time</span>
+      </div>
+
+      <div className="metric-grid">
+        <Metric icon={GitBranch} label="Repositories" value={repos.length} change="Connected repositories" />
+        <Metric icon={ScanSearch} label="Total scans" value={scans.length} change={`${completed} completed · ${running} active`} />
+        <Metric icon={ShieldAlert} label="Findings" value={vulns} change="Across completed scans" />
+        <Metric icon={CheckCircle2} label="Completed scans" value={completed} change="Verified scan records" />
+      </div>
+
+      <section className="panel">
+        <div className="panel-header">
+          <div><h3>Recent scans</h3><p>Latest repository security activity</p></div>
+          <button className="text-action" onClick={() => navigate('/history')}>View history <ArrowRight size={14} /></button>
+        </div>
+        <ScanTable scans={scans.slice(0, 6)} navigate={navigate} />
+        {!scans.length && (
+          <Empty
+            icon={History}
+            title="No scans yet"
+            description="Add a repository and start your first security scan."
+            action={<button className="btn primary" onClick={() => navigate('/new-scan')}>Start a scan</button>}
+          />
+        )}
+      </section>
+
+      <section className="panel">
+        <div className="panel-header">
+          <div><h3>Repositories</h3><p>Your connected codebases</p></div>
+          <button className="text-action" onClick={() => navigate('/repositories')}>View repositories <ArrowRight size={14} /></button>
+        </div>
+        <div className="repo-grid">
+          {repos.slice(0, 3).map(r => <RepositoryCard key={r.id} repo={r} onStart={onStart} />)}
+        </div>
+        {!repos.length && <Empty icon={GitBranch} title="No repositories connected" description="Connect a GitHub repository to begin." />}
+      </section>
+    </div>
+  );
+}
+
+function Metric({ icon: Icon, label, value, change }) {
+  return (
+    <div className="metric-card">
+      <div className="metric-icon blue"><Icon size={18} /></div>
+      <div className="metric-label">{label}</div>
+      <div className="metric-value">{value}</div>
+      <div className="metric-change">{change}</div>
+    </div>
+  );
+}
+
+function RepositoryCard({ repo, onStart }) {
+  return (
+    <div className="repo-card">
+      <div className="repo-card-top">
+        <div className="repo-icon large"><Code2 size={18} /></div>
+        <Badge>Connected</Badge>
+      </div>
+      <h3>{repoName(repo)}</h3>
+      <p className="repo-owner"><span><GitBranch size={12} />{repo.owner || 'GitHub'}</span></p>
+      <div className="repo-card-divider" />
+      <div className="repo-card-bottom">
+        <div><small>Added</small><strong>{dateLabel(repo.createdAt)}</strong></div>
+      </div>
+      <button className="repo-scan-btn" onClick={() => onStart(repo)}>
+        <ScanSearch size={14} /> Scan repository <ArrowRight size={14} />
+      </button>
+    </div>
+  );
+}
+
+function Repositories({ repos, onAdd, onStart, loading }) {
+  const [query, setQuery] = useState('');
+  const filtered = useMemo(
+    () => repos.filter(r => `${repoName(r)} ${r.owner || ''} ${r.url || ''}`.toLowerCase().includes(query.toLowerCase())),
+    [repos, query]
+  );
+
+  return (
+    <div className="page-content">
+      <PageHeading
+        eyebrow="YOUR CODEBASE"
+        title="Repositories"
+        description="Manage the codebases connected to your security workspace."
+        actions={<button className="btn primary" onClick={onAdd}><Plus size={15} /> Add repository</button>}
+      />
+      <div className="toolbar">
+        <div className="search-box search-field">
+          <Search size={15} />
+          <input placeholder="Search repositories…" value={query} onChange={e => setQuery(e.target.value)} />
+        </div>
+      </div>
+      {loading && <p>Loading repositories…</p>}
+      <div className="repo-grid repo-grid-full">
+        {filtered.map(r => <RepositoryCard key={r.id} repo={r} onStart={onStart} />)}
+      </div>
+      {!filtered.length && !loading && (
+        <Empty
+          icon={GitBranch}
+          title="No repositories found"
+          description={query ? 'Try a different search.' : 'Add a GitHub repository to start scanning.'}
+          action={<button className="btn primary" onClick={onAdd}>Add repository</button>}
+        />
+      )}
+    </div>
+  );
+}
+
+function NewScan({ repos, onStart }) {
+  const [repo, setRepo] = useState('');
+
+  useEffect(() => {
+    if (!repo && repos.length) setRepo(String(repos[0].id));
+  }, [repos, repo]);
+
+  const selected = repos.find(r => String(r.id) === repo);
+
+  return (
+    <div className="page-content">
+      <PageHeading
+        eyebrow="SECURITY ANALYSIS"
+        title="Start a new scan"
+        description="Choose a connected GitHub repository to start analyzing its code."
+      />
+      <div className="scan-setup panel">
+        <div className="setup-step">
+          <div className="step-number">01</div>
+          <div><h3>Select repository</h3><p>Choose which codebase you want to scan.</p></div>
+        </div>
+        <label className="field-label">Repository</label>
+        <select className="text-input" value={repo} onChange={e => setRepo(e.target.value)}>
+          <option value="">Select a repository</option>
+          {repos.map(r => <option value={r.id} key={r.id}>{r.owner}/{repoName(r)}</option>)}
+        </select>
+        <div className="setup-step branch-step">
+          <div className="step-number">02</div>
+          <div><h3>Configure scan</h3><p>The backend triggers the configured Semgrep GitHub Actions workflow.</p></div>
+        </div>
+        <div className="scan-config">
+          <div className="config-row">
+            <div className="config-icon"><GitBranch size={16} /></div>
+            <div><small>Repository</small><strong>{selected ? `${selected.owner}/${repoName(selected)}` : 'Choose a repository'}</strong></div>
+          </div>
+          <div className="config-row">
+            <div className="config-icon purple"><ShieldCheck size={16} /></div>
+            <div><small>Scanner</small><strong>Semgrep</strong></div>
+          </div>
+        </div>
+        <button className="btn primary" disabled={!selected} onClick={() => selected && onStart(selected)}>
+          <ScanSearch size={16} /> Start security scan
+        </button>
+        {!repos.length && <p className="scan-note">You need to add a repository before starting a scan.</p>}
+      </div>
+    </div>
+  );
+}
+
+function ScanTable({ scans, navigate }) {
+  return (
+    <div className="table-wrap">
+      <table>
+        <thead>
+          <tr><th>SCAN</th><th>REPOSITORY</th><th>STATUS</th><th>CREATED</th><th></th></tr>
+        </thead>
+        <tbody>
+          {scans.map(s => (
+            <tr key={s.id}>
+              <td><strong className="scan-id">#{s.id}</strong></td>
+              <td>{scanRepo(s)}</td>
+              <td><Status status={s.status} /></td>
+              <td>{dateLabel(s.createdAt)}</td>
+              <td><button className="text-action" onClick={() => navigate(`/scan/${s.id}`)}>Details <ArrowRight size={13} /></button></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function HistoryPage({ scans, navigate }) {
+  const [filter, setFilter] = useState('All scans');
+  const list = filter === 'All scans' ? scans : scans.filter(s => statusLabel(s.status) === filter);
+
+  const exportCsv = () => {
+    const rows = [
+      ['Scan ID', 'Repository', 'Status', 'Created', 'Completed'],
+      ...list.map(s => [s.id, scanRepo(s), statusLabel(s.status), s.createdAt || '', s.completedAt || ''])
+    ];
+    const csv = rows.map(r => r.map(v => `"${String(v ?? '').replaceAll('"', '""')}"`).join(',')).join('\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+    a.download = 'securescan-history.csv';
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+
+  return (
+    <div className="page-content">
+      <PageHeading
+        eyebrow="AUDIT TRAIL"
+        title="Scan history"
+        description="Review previous scans and revisit security findings."
+        actions={<button className="btn secondary" onClick={exportCsv}><Download size={15} /> Export CSV</button>}
+      />
+      <div className="toolbar">
+        <div className="filter-tabs">
+          {['All scans', 'Completed', 'Running', 'Failed', 'Pending'].map(f => (
+            <button key={f} className={filter === f ? 'selected' : ''} onClick={() => setFilter(f)}>{f}</button>
+          ))}
+        </div>
+      </div>
+      <div className="panel history-panel">
+        <ScanTable scans={list} navigate={navigate} />
+        {!list.length && <Empty icon={History} title="No scan records" description="Scan history will appear here after you run a repository scan." />}
+      </div>
+    </div>
+  );
+}
+
+/* UPDATED SCAN RESULTS COMPONENT WITH ANIMATION */
+
+function ScanResults({ notify }) {
+  const { id } = useParams();
+  const [scan, setScan] = useState(null);
+  const [findings, setFindings] = useState([]);
+  const [busy, setBusy] = useState(true);
+  const [query, setQuery] = useState('');
+  const [severity, setSeverity] = useState('All severities');
+  const [expanded, setExpanded] = useState({});
+
+  const refresh = useCallback(async () => {
+    try {
+      const s = await api.getScan(id);
+      setScan(s);
+
+      if (normalizeStatus(s.status) === 'Completed') {
+        const f = await api.getFindings(id);
+        setFindings(Array.isArray(f) ? f : []);
+      } else {
+        setFindings([]);
+      }
+    } catch (e) {
+      notify(e.message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  }, [id, notify]);
+
+  useEffect(() => {
+    refresh();
+    const t = setInterval(refresh, 12000);
+    return () => clearInterval(t);
+  }, [refresh]);
+
+  const currentStatus = normalizeStatus(scan?.status);
+  const isScanActive = ['Pending', 'Running'].includes(currentStatus);
+
+  const grouped = useMemo(() => {
+    const map = new Map();
+
+    findings.forEach(f => {
+      const key = `${f.ruleId || f.message || 'finding'}::${f.filePath || 'unknown'}`;
+
+      if (!map.has(key)) {
+        map.set(key, { ...f, items: [], lineSet: new Set() });
+      }
+
+      const g = map.get(key);
+      g.items.push(f);
+
+      const start = f.startLine ?? '—';
+      const end = f.endLine ?? start;
+      g.lineSet.add(start === end ? String(start) : `${start}–${end}`);
+    });
+
+    return [...map.values()].map(g => ({
+      ...g,
+      locations: [...g.lineSet],
+      count: g.items.length
+    }));
+  }, [findings]);
+
+  const filtered = grouped.filter(f => {
+    const text = `${f.ruleId || ''} ${f.message || ''} ${f.filePath || ''} ${f.cwe || ''}`.toLowerCase();
+
+    return text.includes(query.toLowerCase()) &&
+      (severity === 'All severities' || String(f.severity || '').toLowerCase() === severity.toLowerCase());
+  });
+
+  const exportReport = () => {
+    const rows = [
+      ['Severity', 'Rule', 'Message', 'File', 'Affected lines', 'CWE', 'AI explanation'],
+      ...filtered.map(f => [
+        f.severity,
+        f.ruleId,
+        f.message,
+        f.filePath,
+        f.locations.join('; '),
+        f.cwe,
+        f.aiExplanation
+      ])
+    ];
+
+    const csv = rows.map(r => r.map(v => `"${String(v ?? '').replaceAll('"', '""')}"`).join(',')).join('\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+    a.download = `scan-${id}-findings.csv`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+
+  return (
+    <div className="page-content">
+      <button className="text-action" onClick={() => history.back()}>← Back</button>
+
+      <PageHeading
+        eyebrow={`SCAN #${id}`}
+        title="Scan results"
+        description={scan ? `${scan.repositoryName || 'Repository'} · Created ${dateLabel(scan.createdAt)}` : 'Loading scan details…'}
+        actions={
+          <>
+            <Status status={scan?.status} />
+            <button className="btn secondary" onClick={refresh}><RefreshCw size={14} /> Refresh</button>
+            <button className="btn secondary" onClick={exportReport}><Download size={14} /> Export CSV</button>
+          </>
+        }
+      />
+
+      {busy && <p>Loading scan…</p>}
+
+      {/* ANIMATION: shown while backend status is Pending or Running */}
+      {scan && isScanActive && (
+        <div className="scan-progress-card">
+          <div className="scan-animation-header">
+            <div className="scan-pulse-icon">
+              <RefreshCw size={23} />
+            </div>
+
+            <div className="scan-animation-title">
+              <h3>Security scan in progress</h3>
+              <p>
+                {currentStatus === 'Pending'
+                  ? 'Your scan is queued and waiting to start...'
+                  : 'SecureScan AI is analyzing your repository...'}
+              </p>
+            </div>
+
+            <span className="scan-live-badge">LIVE</span>
+          </div>
+
+          <div className="scan-progress-track">
+            <div className="scan-progress-indicator" />
+          </div>
+
+          <div className="scan-stages">
+            <div className={`scan-stage ${currentStatus === 'Running' ? 'active' : ''}`}>
+              <span className="stage-dot" />
+              Repository analysis
+            </div>
+
+            <div className={`scan-stage ${currentStatus === 'Running' ? 'active' : ''}`}>
+              <span className="stage-dot" />
+              Security rule execution
+            </div>
+
+            <div className="scan-stage">
+              <span className="stage-dot" />
+              Generating vulnerability report
+            </div>
+          </div>
+
+          <p className="scan-progress-note">
+            Please wait while the backend processes your security scan.
+            This page checks for updates automatically.
+          </p>
+        </div>
+      )}
+
+      {scan && currentStatus === 'Failed' && (
+        <div className="running-banner">
+          <AlertCircle size={18} />
+          <div>
+            <strong>Scan failed</strong>
+            <p>Check the backend and GitHub Actions workflow logs.</p>
+          </div>
+        </div>
+      )}
+
+      <div className="toolbar">
+        <div className="search-box search-field">
+          <Search size={15} />
+          <input
+            placeholder="Search findings…"
+            value={query}
+            onChange={e => setQuery(e.target.value)}
+          />
+        </div>
+
+        <select className="text-input" value={severity} onChange={e => setSeverity(e.target.value)}>
+          <option>All severities</option>
+          {['Critical', 'High', 'Medium', 'Low', 'Info', 'Warning', 'Error'].map(x => (
+            <option key={x}>{x}</option>
+          ))}
+        </select>
+      </div>
+
+      <div className="panel">
+        <div className="panel-header">
+          <div>
+            <h3>Security findings ({filtered.length}{filtered.length !== findings.length ? ` groups · ${findings.length} occurrences` : ''})</h3>
+            <p>Findings returned by the backend, grouped by rule and file</p>
+          </div>
+        </div>
+
+        {filtered.length ? (
+          <div className="finding-list">
+            {filtered.map((f, index) => {
+              const open = !!expanded[index];
+              const explanation = f.aiExplanation || f.items.find(x => x.aiExplanation)?.aiExplanation || '';
+
+              return (
+                <article className="finding-item" key={`${f.ruleId}-${f.filePath}-${index}`}>
+                  <div className="finding-top">
+                    <Badge type={String(f.severity || '').toLowerCase()}>{f.severity || 'Unknown'}</Badge>
+                    <strong>{f.ruleId || 'Security finding'}</strong>
+                    {f.count > 1 && <Badge type="info">{f.count} occurrences</Badge>}
+                  </div>
+
+                  <p>{f.message || 'No finding description was provided by the scanner.'}</p>
+                  <small>
+                    {f.filePath || 'Unknown file'} · Lines {f.locations.join(', ')} · {f.cwe || 'CWE unavailable'}
+                  </small>
+
+                  {explanation && (
+                    <div className="ai-explanation">
+                      <div className="ai-explanation-heading">
+                        <strong>AI explanation</strong>
+                        <button
+                          className="text-action"
+                          onClick={() => setExpanded(v => ({ ...v, [index]: !v[index] }))}
+                        >
+                          {open ? 'Show less' : 'Read explanation'}
+                        </button>
+                      </div>
+
+                      {open ? (
+                        <div className="markdown-content">
+                          <ReactMarkdown
+                            remarkPlugins={[remarkGfm]}
+                            rehypePlugins={[rehypeSanitize, rehypeHighlight]}
+                          >
+                            {explanation}
+                          </ReactMarkdown>
+                        </div>
+                      ) : (
+                        <p className="ai-preview">
+                          {explanation.replace(/[#*_`>|\[\]]/g, ' ').replace(/\s+/g, ' ').slice(0, 240)}
+                          {explanation.length > 240 ? '…' : ''}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+        ) : (
+          <Empty
+            icon={ShieldCheck}
+            title={currentStatus === 'Completed' ? 'No findings returned' : 'Findings not available yet'}
+            description={
+              currentStatus === 'Completed'
+                ? 'The completed scan returned no matching findings.'
+                : 'Findings will appear when the scan has completed and been processed.'
+            }
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+function SettingsPage({ user, setUser, notify, logout }) {
+  const [compact, setCompact] = useState(localStorage.getItem('ss_compact') === 'true');
+  const [scanAlerts, setScanAlerts] = useState(localStorage.getItem('ss_scan_alerts') !== 'false');
+  const [name, setName] = useState(user?.name || '');
+  const [email, setEmail] = useState(user?.email || '');
+  const [password, setPassword] = useState('');
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const savePreferences = () => {
+    localStorage.setItem('ss_compact', String(compact));
+    localStorage.setItem('ss_scan_alerts', String(scanAlerts));
+    document.documentElement.dataset.compact = String(compact);
+    notify('Preferences saved on this device.');
+  };
+
+  const saveProfile = async e => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const profile = await api.updateProfile({ name, email });
+      setUser(profile);
+      localStorage.setItem('securescan_user', JSON.stringify(profile));
+      notify('Profile updated.');
+    } catch (err) {
+      notify(`Profile API unavailable: ${err.message}`, 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const changePassword = async e => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await api.changePassword({ currentPassword, newPassword: password });
+      setPassword('');
+      setCurrentPassword('');
+      notify('Password updated.');
+    } catch (err) {
+      notify(`Password API unavailable: ${err.message}`, 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="page-content">
+      <PageHeading eyebrow="WORKSPACE" title="Settings" description="Manage account information and local workspace preferences." />
+      <div className="settings-grid">
+        <div className="panel settings-content">
+          <h3>Profile</h3>
+          <p>Profile changes require the profile endpoints documented in the backend guide.</p>
+          <form onSubmit={saveProfile}>
+            <label className="field-label">Full name</label>
+            <input className="text-input" value={name} onChange={e => setName(e.target.value)} required />
+            <label className="field-label">Email</label>
+            <input className="text-input" type="email" value={email} onChange={e => setEmail(e.target.value)} required />
+            <button className="btn primary" disabled={busy}>Save profile</button>
+          </form>
+
+          <hr />
+          <h3>Change password</h3>
+          <form onSubmit={changePassword}>
+            <label className="field-label">Current password</label>
+            <input className="text-input" type="password" value={currentPassword} onChange={e => setCurrentPassword(e.target.value)} required />
+            <label className="field-label">New password</label>
+            <input className="text-input" type="password" minLength="8" value={password} onChange={e => setPassword(e.target.value)} required />
+            <button className="btn secondary" disabled={busy}>Update password</button>
+          </form>
+        </div>
+
+        <div className="panel settings-content">
+          <h3>Workspace preferences</h3>
+          <p>These preferences are saved in this browser.</p>
+          <label className="field-label">
+            <input type="checkbox" checked={compact} onChange={e => setCompact(e.target.checked)} /> Compact layout
+          </label>
+          <label className="field-label">
+            <input type="checkbox" checked={scanAlerts} onChange={e => setScanAlerts(e.target.checked)} /> Scan completion notifications
+          </label>
+          <button className="btn primary" onClick={savePreferences}>Save preferences</button>
+          <hr />
+          <h3>Session</h3>
+          <p>Sign out from this device and clear the saved JWT.</p>
+          <button className="btn secondary" onClick={logout}><LogOut size={15} /> Sign out</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function NotificationsPage({ items, clear }) {
+  return (
+    <div className="page-content">
+      <PageHeading
+        eyebrow="ACTIVITY"
+        title="Notifications"
+        description="Scan and workspace events from this browser session."
+        actions={<button className="btn secondary" onClick={clear}>Clear notifications</button>}
+      />
+      <div className="panel">
+        {items.length ? items.map(n => (
+          <div className="integration-row" key={n.id}>
+            <div className="repo-icon"><Bell size={16} /></div>
+            <div><strong>{n.message}</strong><small>{dateLabel(n.at)}</small></div>
+            <Badge type={n.type === 'error' ? 'danger' : 'success'}>{n.type}</Badge>
+          </div>
+        )) : (
+          <Empty icon={Bell} title="You're all caught up" description="Scan events and action feedback will appear here during this session." />
+        )}
+      </div>
+    </div>
+  );
+}
+
+function AuthPage({ signup = false, onDone, notify }) {
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const navigate = useNavigate();
+
+  const submit = async e => {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+
+    try {
+      if (signup) {
+        await api.signup({ name, email, password });
+        notify('Account created. Sign in to continue.');
+        navigate('/login');
+      } else {
+        await api.login({ email, password });
+        onDone({ name: name || email.split('@')[0], email });
+      }
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="auth-page">
+      <form className="auth-card" onSubmit={submit}>
+        <div className="brand auth-brand">
+          <div className="brand-mark"><ShieldCheck size={22} /></div>
+          <div><strong>SecureScan<span> AI</span></strong><small>SECURITY PLATFORM</small></div>
+        </div>
+
+        <h1>{signup ? 'Create your account' : 'Welcome back'}</h1>
+        <p>{signup ? 'Start securing your code with AI-powered analysis.' : 'Sign in to your security workspace.'}</p>
+
+        {signup && (
+          <>
+            <label className="field-label">Full name</label>
+            <input className="text-input" value={name} onChange={e => setName(e.target.value)} required />
+          </>
+        )}
+
+        <label className="field-label">Email address</label>
+        <input
+          className="text-input"
+          type="email"
+          value={email}
+          onChange={e => setEmail(e.target.value)}
+          required
+          placeholder="you@company.com"
+        />
+
+        <label className="field-label">Password</label>
+        <input
+          className="text-input"
+          type="password"
+          value={password}
+          onChange={e => setPassword(e.target.value)}
+          minLength={signup ? 8 : 1}
+          required
+          placeholder="Enter your password"
+        />
+
+        {error && <p role="alert" className="form-error">{error}</p>}
+
+        <button className="btn primary auth-submit" disabled={busy}>
+          {busy ? 'Please wait…' : signup ? 'Create account' : 'Sign in'} <ArrowRight size={15} />
+        </button>
+
+        <div className="auth-switch">
+          {signup ? 'Already have an account?' : 'New to SecureScan AI?'}{' '}
+          <button
+            type="button"
+            className="text-action"
+            onClick={() => navigate(signup ? '/login' : '/signup')}
+          >
+            {signup ? 'Sign in' : 'Create account'}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
 export default App;

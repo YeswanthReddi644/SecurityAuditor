@@ -1,71 +1,51 @@
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080').replace(/\/$/, '');
-const TOKEN_KEY = 'securescan_jwt';
-
-export const authStorage = {
+const TOKEN_KEY = 'securescan_token';
+export const authStore = {
   getToken: () => localStorage.getItem(TOKEN_KEY),
-  setToken: (token) => localStorage.setItem(TOKEN_KEY, token),
-  clear: () => localStorage.removeItem(TOKEN_KEY),
+  setToken: token => localStorage.setItem(TOKEN_KEY, token),
+  clear: () => localStorage.removeItem(TOKEN_KEY)
 };
-
-async function request(path, { method = 'GET', body, auth = true } = {}) {
-  const headers = { Accept: 'application/json, text/plain, */*' };
-  if (body !== undefined) headers['Content-Type'] = 'application/json';
-  const token = authStorage.getToken();
-  if (auth && token) headers.Authorization = `Bearer ${token}`;
-
+async function request(path, options = {}) {
+  const headers = { ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...(options.headers || {}) };
+  const token = authStore.getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
   let response;
-  try {
-    response = await fetch(`${API_BASE_URL}${path}`, {
-      method,
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-  } catch {
-    throw new Error(`Cannot reach the backend at ${API_BASE_URL}. Start the Spring Boot server and check the API URL.`);
-  }
-
+  try { response = await fetch(`${API_BASE_URL}${path}`, { ...options, headers }); }
+  catch { throw new Error(`Cannot reach backend at ${API_BASE_URL}. Start Spring Boot and check VITE_API_BASE_URL.`); }
   const raw = await response.text();
   let data = raw;
-  if (raw) {
-    try { data = JSON.parse(raw); } catch { /* Spring may return plain text */ }
-  }
+  try { data = raw ? JSON.parse(raw) : null; } catch { /* raw text response, including JWT */ }
   if (!response.ok) {
-    if (response.status === 401 && auth) {
-      authStorage.clear();
-    }
-    const message = typeof data === 'string' ? data : data?.message || data?.error || JSON.stringify(data);
-    throw new Error(message || `Request failed (${response.status})`);
+    const message = typeof data === 'string' ? data : data?.message || data?.error || `Request failed (${response.status})`;
+    throw new Error(message);
   }
   return data;
 }
-
+const json = (method, value) => ({ method, body: JSON.stringify(value) });
 export const api = {
-  async login(credentials) {
-    const response = await request('/api/v1/auth/login', { method: 'POST', body: credentials, auth: false });
-    const token = typeof response === 'string' ? response.trim().replace(/^"|"$/g, '') : response?.token;
-    if (!token) throw new Error('Login succeeded but the backend did not return a JWT token.');
-    authStorage.setToken(token);
+  login: async ({ email, password }) => {
+    const token = await request('/api/v1/auth/login', json('POST', { email, password }));
+    if (typeof token !== 'string' || !token.trim()) throw new Error('Login API did not return a JWT token.');
+    authStore.setToken(token.trim().replace(/^"|"$/g, ''));
     return token;
   },
-  async signup(details) {
-    return request('/api/v1/users', { method: 'POST', body: details, auth: false });
-  },
-  async getRepositories() {
-    return request('/api/v1/repositories');
-  },
-  async addRepository(repository) {
-    return request('/api/v1/repositories', { method: 'POST', body: repository });
-  },
-  async startScan(scanRequest) {
-    return request('/api/v1/scans', { method: 'POST', body: scanRequest });
-  },
-  async getScan(scanId) {
-    return request(`/api/v1/scans/${encodeURIComponent(scanId)}`);
-  },
-  async getScanHistory(repositoryId) {
-    return request(`/api/v1/scans/history/${encodeURIComponent(repositoryId)}`);
-  },
-  async getFindings(scanId) {
-    return request(`/api/v1/scans/${encodeURIComponent(scanId)}/findings`);
-  },
+  signup: details => request('/api/v1/users', json('POST', details)),
+  getRepositories: () => request('/api/v1/repositories'),
+  addRepository: ({ url }) => request('/api/v1/repositories', json('POST', { url })),
+  startScan: ({ repositoryId }) => request('/api/v1/scans', json('POST', { repositoryId: Number(repositoryId) })),
+  getScan: scanId => request(`/api/v1/scans/${scanId}`),
+  getScanHistory: repositoryId => request(`/api/v1/scans/history/${repositoryId}`),
+  getFindings: scanId => request(`/api/v1/scans/${scanId}/findings`),
+  processScan: scanId => request(`/api/v1/scans/${scanId}/process`),
+  getProfile: () => request('/api/v1/users/me'),
+  updateProfile: details => request('/api/v1/users/me', json('PUT', details)),
+  changePassword: details => request('/api/v1/users/me/password', json('PUT', details)),
+  get baseUrl() { return API_BASE_URL; }
 };
+export function normalizeStatus(value) {
+  const s = String(value || '').toUpperCase();
+  if (['COMPLETED', 'SUCCESS'].includes(s)) return 'Completed';
+  if (['RUNNING', 'IN_PROGRESS'].includes(s)) return 'Running';
+  if (['FAILED', 'ERROR'].includes(s)) return 'Failed';
+  return 'Pending';
+}
