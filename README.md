@@ -1,4 +1,4 @@
-# SecureScan AI Frontend
+# SecureScan AI  Frontend
 
 ## Requirements
 - Node.js 20 or newer
