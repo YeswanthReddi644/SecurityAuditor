@@ -48,11 +48,7 @@ jobs:
           ref: ${{ inputs.head_sha }}
           persist-credentials: false
 
-      # TEMPORARY FAILURE TEST
-      - name: TEMPORARY TEST - Force workflow failure
-        run: |
-          echo "Testing Security Auditor failure handling"
-          exit 1
+    
 
       - name: Install Semgrep
         run: python -m pip install semgrep
