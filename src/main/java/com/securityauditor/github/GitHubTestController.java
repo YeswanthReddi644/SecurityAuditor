@@ -44,7 +44,7 @@ public class GitHubTestController {
         String report = gitHubApiService.downloadSemgrepReport(
                 "YeswanthReddi644",
                 "DSA-PRACTICE",
-                38141622667L);
+                47869523435L);
 
         return ResponseEntity.ok(report);
     }
@@ -55,7 +55,7 @@ public class GitHubTestController {
 
         JsonNode repository = gitHubApiService.getRepository(
                 "YeswanthReddi644",
-                "DSA-PRACTICE");
+                "SecurityAuditor");
 
         return ResponseEntity.ok(repository);
     }
@@ -70,6 +70,25 @@ public class GitHubTestController {
 
         return ResponseEntity.ok(files);
     }
+
+@GetMapping("/test-trigger-workflow")
+public ResponseEntity<String> testTriggerWorkflow()
+        throws IOException, InterruptedException {
+
+    long scanId = System.currentTimeMillis();
+
+    gitHubApiService.triggerSemgrepWorkflow(
+            "YeswanthReddi644",
+            "DSA-PRACTICE",
+            scanId
+    );
+
+    return ResponseEntity.ok(
+            "Semgrep workflow dispatched successfully!\n"
+            + "Scan ID: " + scanId
+    );
+}
+
 
     @GetMapping("/test-file")
     public ResponseEntity<String> testDownloadFile(
@@ -133,10 +152,10 @@ public ResponseEntity<String> testSaveFindings(
     try {
         // 1. Download the Semgrep JSON report
     	System.out.println(">>> testSaveFindings endpoint reached");
-        String report = gitHubApiService.downloadSemgrepReport(
-                "YeswanthReddi644",
-                "DSA-PRACTICE",
-                38141622667L);
+    	String report = gitHubApiService.downloadSemgrepReport(
+    	        "YeswanthReddi644",
+    	        "SecurityAuditor",
+    	        47883400711L);
 
         // 2. Parse the report and save findings to PostgreSQL
         List<Finding> findings =

@@ -30,6 +30,8 @@ public class Scan {
     private ScanStatus status;
     @Column(length = 64)
     private String commitSha;
+    @Column(name = "pr_number")
+    private Integer prNumber;
 
     @Column(nullable = false)
     private LocalDateTime createdAt;
@@ -103,5 +105,12 @@ public class Scan {
 
     public void setCommitSha(String commitSha) {
         this.commitSha = commitSha;
+    }
+    public Integer getPrNumber() {
+        return prNumber;
+    }
+
+    public void setPrNumber(Integer prNumber) {
+        this.prNumber = prNumber;
     }
 }

@@ -1,4 +1,3 @@
-
 package com.securityauditor.repository.repository;
 
 import java.util.List;
@@ -17,4 +16,8 @@ public interface GitRepositoryRepository
 
     List<GitRepository> findAllByUser_EmailOrderByCreatedAtDesc(
             String email);
+
+    Optional<GitRepository> findFirstByOwnerAndNameOrderByCreatedAtAsc(
+            String owner,
+            String name);
 }

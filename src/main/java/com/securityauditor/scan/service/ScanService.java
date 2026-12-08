@@ -16,6 +16,8 @@ import com.securityauditor.scan.entity.Scan;
 import com.securityauditor.scan.entity.ScanStatus;
 import com.securityauditor.scan.repository.ScanRepository;
 
+import jakarta.transaction.Transactional;
+
 @Service
 public class ScanService {
 
@@ -142,15 +144,17 @@ public class ScanService {
     // PROCESS COMPLETED SCAN
     // --------------------------------------------------
 
+    @Transactional
     public int processCompletedScan(Long scanId) throws Exception {
-
-        Scan scan = scanRepository.findById(scanId)
-                .orElseThrow(() ->
-                        new RuntimeException("Scan not found: " + scanId));
+    	Scan scan = scanRepository.findByIdForUpdate(scanId)
+    	        .orElseThrow(() ->
+    	                new RuntimeException("Scan not found: " + scanId));
 
         if (scan.getStatus() == ScanStatus.COMPLETED) {
-            throw new IllegalStateException(
-                    "Scan " + scanId + " is already completed.");
+            System.out.println(
+                    "Scan " + scanId + " is already completed. Skipping duplicate processing.");
+
+            return 0;
         }
 
         GitRepository repository = scan.getRepository();
@@ -169,6 +173,27 @@ public class ScanService {
 
         List<Finding> findings =
                 findingService.saveSemgrepResults(scanId, report);
+     // Post security findings to GitHub PR if this is a PR scan.
+        if (scan.getPrNumber() != null && scan.getPrNumber() > 0) {
+
+            String prReport = buildPullRequestReport(
+                    scan.getId(),
+                    scan.getCommitSha(),
+                    findings
+            );
+
+            gitHubApiService.createPullRequestComment(
+                    repository.getOwner(),
+                    repository.getName(),
+                    scan.getPrNumber(),
+                    prReport
+            );
+
+            System.out.println(
+                    "Security report posted to PR #"
+                            + scan.getPrNumber()
+            );
+        }
 
         scan.setStatus(ScanStatus.COMPLETED);
         scan.setCompletedAt(LocalDateTime.now());
@@ -237,5 +262,126 @@ public class ScanService {
                 .isPresent();
     }
 
+public Scan createPullRequestScan(
+        String owner,
+        String repoName,
+        String headSha,
+        Integer prNumber) {
+
+    GitRepository repository =
+            gitRepositoryRepository
+                    .findFirstByOwnerAndNameOrderByCreatedAtAsc(
+                            owner,
+                            repoName)
+                    .orElseThrow(() ->
+                            new RuntimeException(
+                                    "Repository not found: "
+                                            + owner + "/" + repoName));
+
+    Scan scan = new Scan(
+            ScanStatus.QUEUED,
+            LocalDateTime.now(),
+            repository
+    );
+
+    scan.setCommitSha(headSha);
+    scan.setPrNumber(prNumber);
+
+    return scanRepository.save(scan);
+}
+    @Transactional
+    public void markScanAsFailed(Long scanId) {
+
+        Scan scan = scanRepository.findByIdForUpdate(scanId)
+                .orElseThrow(() ->
+                        new RuntimeException("Scan not found: " + scanId));
+
+        if (scan.getStatus() == ScanStatus.COMPLETED
+                || scan.getStatus() == ScanStatus.FAILED) {
+
+            System.out.println(
+                    "Scan " + scanId + " is already finalized. Skipping.");
+
+            return;
+        }
+
+        scan.setStatus(ScanStatus.FAILED);
+
+        scanRepository.save(scan);
+
+        System.out.println(
+                "Scan " + scanId + " marked as FAILED.");
+    }
+    private String buildPullRequestReport(
+            Long scanId,
+            String commitSha,
+            List<Finding> findings) {
+
+        StringBuilder report = new StringBuilder();
+
+        report.append("## 🔐 Security Auditor Scan Results\n\n");
+
+        report.append("**Scan ID:** ").append(scanId).append("\n");
+        report.append("**Commit:** `").append(commitSha).append("`\n");
+        report.append("**Total Findings:** ").append(findings.size()).append("\n\n");
+
+        if (findings.isEmpty()) {
+            report.append("### ✅ No vulnerabilities detected!\n\n");
+            report.append("Semgrep did not identify any security findings.");
+            return report.toString();
+        }
+
+        report.append("### Vulnerability Details\n\n");
+
+        for (int i = 0; i < findings.size(); i++) {
+
+            Finding finding = findings.get(i);
+
+            report.append("### ")
+                  .append(i + 1)
+                  .append(". ")
+                  .append(finding.getSeverity())
+                  .append(" - ")
+                  .append(finding.getRuleId())
+                  .append("\n\n");
+
+            report.append("**File:** `")
+                  .append(finding.getFilePath())
+                  .append("`\n\n");
+
+            report.append("**Lines:** ")
+                  .append(finding.getStartLine())
+                  .append(" - ")
+                  .append(finding.getEndLine())
+                  .append("\n\n");
+
+            report.append("**Category:** ")
+                  .append(finding.getCategory())
+                  .append("\n\n");
+
+            report.append("**CWE:** ")
+                  .append(finding.getCwe())
+                  .append("\n\n");
+
+            report.append("**Description:** ")
+                  .append(finding.getMessage())
+                  .append("\n\n");
+
+            if (finding.getAiExplanation() != null
+                    && !finding.getAiExplanation().isBlank()) {
+
+                report.append("**AI Security Analysis:**\n\n");
+
+                report.append(finding.getAiExplanation())
+                      .append("\n\n");
+            }
+
+            report.append("---\n\n");
+        }
+
+        report.append("*Generated automatically by Security Auditor.*");
+
+        return report.toString();
+    }
 
 }

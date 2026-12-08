@@ -334,7 +334,7 @@ public class GitHubApiService {
         );
 
         var body = Map.of(
-                "ref", "master",
+                "ref", "main",
                 "inputs", inputs
         );
 
@@ -369,6 +369,80 @@ public class GitHubApiService {
 
         return result;
     }
+
+public JsonNode triggerPullRequestSemgrepWorkflow(
+        String owner,
+        String repo,
+        long scanId,
+        int prNumber,
+        String headSha,
+        String baseSha)
+        throws IOException, InterruptedException {
+
+    if (owner == null || owner.isBlank()
+            || repo == null || repo.isBlank()
+            || scanId <= 0
+            || prNumber <= 0
+            || headSha == null || headSha.isBlank()
+            || baseSha == null || baseSha.isBlank()) {
+
+        throw new IllegalArgumentException(
+                "Invalid pull request scan details");
+    }
+
+    String token = tokenService.createInstallationToken();
+
+    String url =
+            "https://api.github.com/repos/"
+            + "YeswanthReddi644/SecurityAuditor"
+            + "/actions/workflows/semgrep.yml/dispatches";
+
+    var inputs = Map.of(
+            "scan_id", String.valueOf(scanId),
+            "target_repo", owner + "/" + repo,
+            "pr_number", String.valueOf(prNumber),
+            "head_sha", headSha,
+            "base_sha", baseSha
+    );
+
+    var body = Map.of(
+            "ref", "main",
+            "inputs", inputs
+    );
+
+    String requestBody =
+            mapper.writeValueAsString(body);
+
+    HttpRequest request = HttpRequest.newBuilder()
+            .uri(URI.create(url))
+            .header("Accept", "application/vnd.github+json")
+            .header("Authorization", "Bearer " + token)
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString(requestBody))
+            .build();
+
+    HttpResponse<String> response = client.send(
+            request,
+            HttpResponse.BodyHandlers.ofString());
+
+    if (response.statusCode() != 204) {
+        throw new IllegalStateException(
+                "GitHub PR workflow dispatch failed with HTTP "
+                + response.statusCode()
+                + ": " + response.body());
+    }
+
+    var result = mapper.createObjectNode();
+    result.put("status", "dispatched");
+    result.put("scan_id", scanId);
+    result.put("pr_number", prNumber);
+    result.put("head_sha", headSha);
+    result.put("base_sha", baseSha);
+
+    return result;
+}
+
 
     // --------------------------------------------------
     // FIND SEMGREP WORKFLOW RUN
@@ -552,4 +626,58 @@ public class GitHubApiService {
 
         return commitSha;
     }
+
+ // --------------------------------------------------
+ // CREATE COMMENT ON GITHUB PULL REQUEST
+ // --------------------------------------------------
+
+ public JsonNode createPullRequestComment(
+         String owner,
+         String repo,
+         int prNumber,
+         String commentBody)
+         throws IOException, InterruptedException {
+
+     if (owner == null || owner.isBlank()
+             || repo == null || repo.isBlank()
+             || prNumber <= 0
+             || commentBody == null || commentBody.isBlank()) {
+
+         throw new IllegalArgumentException(
+                 "Owner, repository, PR number, and comment body are required");
+     }
+
+     String token = tokenService.createInstallationToken();
+
+     String url = "https://api.github.com/repos/"
+             + owner + "/" + repo
+             + "/issues/" + prNumber + "/comments";
+
+     var requestBody = Map.of("body", commentBody);
+
+     String jsonBody = mapper.writeValueAsString(requestBody);
+
+     HttpRequest request = HttpRequest.newBuilder()
+             .uri(URI.create(url))
+             .header("Accept", "application/vnd.github+json")
+             .header("Authorization", "Bearer " + token)
+             .header("X-GitHub-Api-Version", "2022-11-28")
+             .header("Content-Type", "application/json")
+             .POST(HttpRequest.BodyPublishers.ofString(jsonBody))
+             .build();
+
+     HttpResponse<String> response = client.send(
+             request,
+             HttpResponse.BodyHandlers.ofString());
+
+     if (response.statusCode() != 201) {
+         throw new IllegalStateException(
+                 "GitHub PR comment creation failed with HTTP "
+                 + response.statusCode() + ": "
+                 + response.body());
+     }
+
+     return mapper.readTree(response.body());
+ }
+
 }
