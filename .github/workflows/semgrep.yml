@@ -41,24 +41,51 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      # 1. Checkout the target repository and exact PR commit
       - name: Checkout target repository
         uses: actions/checkout@v4
         with:
           repository: ${{ inputs.target_repo }}
-          ref: ${{ inputs.head_sha }}
+          ref: ${{ inputs.head_sha || 'main' }}
           persist-credentials: false
 
-    
+      # 2. Verify which commit is being scanned
+      - name: Verify checked-out commit
+        run: |
+          echo "Scan ID: ${{ inputs.scan_id }}"
+          echo "Target repository: ${{ inputs.target_repo }}"
+          echo "PR number: ${{ inputs.pr_number }}"
+          echo "Expected PR commit: ${{ inputs.head_sha }}"
+          echo "Actual checked-out commit:"
+          git rev-parse HEAD
 
+      # 3. Install Semgrep
       - name: Install Semgrep
         run: python -m pip install semgrep
 
+      # 4. Run Semgrep security scan
       - name: Run Semgrep
-        run: semgrep scan --config auto --json --output semgrep-results.json || true
+        id: semgrep
+        continue-on-error: true
+        run: |
+          semgrep scan \
+            --config auto \
+            --json \
+            --output semgrep-results.json
 
+      # 5. Upload Semgrep JSON results
       - name: Upload Semgrep Results
+        if: always() && hashFiles('semgrep-results.json') != ''
         uses: actions/upload-artifact@v4
         with:
           name: semgrep-results
           path: semgrep-results.json
           if-no-files-found: error
+          retention-days: 7
+
+      # 6. Fail workflow if Semgrep execution failed
+      - name: Check Semgrep execution status
+        if: steps.semgrep.outcome == 'failure'
+        run: |
+          echo "Semgrep execution failed."
+          exit 1
