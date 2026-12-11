@@ -35,4 +35,4 @@ Some frontend features require backend endpoints documented in `BACKEND_CHANGES_
 
 ## Important
 `node_modules` is intentionally not included. Run `npm install` after extracting the ZIP.
-Testing Security Auditor when Groq AI is unavailable.
+Testing automated Security Auditor PR scanning.
